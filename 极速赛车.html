@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>极速赛车 - Racing Game</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            background: #0a0a0a;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+        }
+        
+        #gameContainer {
+            position: relative;
+            width: 400px;
+            height: 600px;
+            background: linear-gradient(180deg, #1a1a2e 0%, #0f0f1a 100%);
+            border-radius: 10px;
+            overflow: hidden;
+            box-shadow: 0 0 50px rgba(0, 150, 255, 0.3);
+        }
+        
+        #gameCanvas {
+            display: block;
+        }
+        
+        #ui {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+        }
+        
+        #score {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #fff;
+            font-size: 24px;
+            font-weight: bold;
+            text-shadow: 0 0 10px rgba(0, 150, 255, 0.8);
+        }
+        
+        #speed {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            color: #ff6b6b;
+            font-size: 20px;
+            font-weight: bold;
+        }
+        
+        #startScreen, #gameOverScreen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: auto;
+            z-index: 10;
+        }
+        
+        #gameOverScreen {
+            display: none;
+        }
+        
+        h1 {
+            color: #00d4ff;
+            font-size: 48px;
+            margin-bottom: 20px;
+            text-shadow: 0 0 20px rgba(0, 212, 255, 0.8);
+            animation: pulse 2s infinite;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+        }
+        
+        .btn {
+            padding: 15px 40px;
+            font-size: 24px;
+            background: linear-gradient(135deg, #00d4ff, #0099cc);
+            border: none;
+            border-radius: 50px;
+            color: white;
+            cursor: pointer;
+            transition: all 0.3s;
+            box-shadow: 0 5px 20px rgba(0, 212, 255, 0.4);
+        }
+        
+        .btn:hover {
+            transform: scale(1.1);
+            box-shadow: 0 10px 30px rgba(0, 212, 255, 0.6);
+        }
+        
+        .instructions {
+            color: #888;
+            margin-top: 30px;
+            text-align: center;
+            line-height: 1.8;
+        }
+        
+        .instructions p {
+            margin: 5px 0;
+        }
+        
+        .key {
+            display: inline-block;
+            padding: 5px 15px;
+            background: #333;
+            border-radius: 5px;
+            color: #fff;
+            margin: 0 5px;
+        }
+        
+        #finalScore {
+            color: #fff;
+            font-size: 32px;
+            margin-bottom: 20px;
+        }
+        
+        .highScore {
+            color: #ffd700;
+            font-size: 20px;
+            margin-bottom: 30px;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas" width="400" height="600"></canvas>
+        
+        <div id="ui">
+            <div id="score">得分: 0</div>
+            <div id="speed">速度: 0 km/h</div>
+        </div>
+        
+        <div id="startScreen">
+            <h1>🏎️ 极速赛车</h1>
+            <button class="btn" onclick="startGame()">开始游戏</button>
+            <div class="instructions">
+                <p>使用 <span class="key">←</span> <span class="key">→</span> 或 <span class="key">A</span> <span class="key">D</span> 控制方向</p>
+                <p>躲避其他车辆，收集金币！</p>
+                <p>速度会越来越快，小心驾驶！</p>
+            </div>
+        </div>
+        
+        <div id="gameOverScreen">
+            <h1>游戏结束</h1>
+            <div id="finalScore">得分: 0</div>
+            <div class="highScore">最高分: 0</div>
+            <button class="btn" onclick="restartGame()">再来一局</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // 游戏状态
+        let gameRunning = false;
+        let score = 0;
+        let highScore = localStorage.getItem('racingHighScore') || 0;
+        let speed = 5;
+        let distance = 0;
+        
+        // 玩家赛车
+        const player = {
+            x: 175,
+            y: 480,
+            width: 50,
+            height: 80,
+            speed: 8,
+            color: '#ff3333'
+        };
+        
+        // 游戏对象数组
+        let enemies = [];
+        let coins = [];
+        let particles = [];
+        let roadLines = [];
+        
+        // 输入状态
+        const keys = {};
+        
+        // 初始化道路线
+        for (let i = 0; i < 6; i++) {
+            roadLines.push({ y: i * 120, x: 195 });
+        }
+        
+        // 键盘事件
+        document.addEventListener('keydown', (e) => {
+            keys[e.key] = true;
+            if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+                e.preventDefault();
+            }
+        });
+        
+        document.addEventListener('keyup', (e) => {
+            keys[e.key] = false;
+        });
+        
+        // 触摸控制
+        let touchStartX = 0;
+        canvas.addEventListener('touchstart', (e) => {
+            touchStartX = e.touches[0].clientX;
+        });
+        
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            const touchX = e.touches[0].clientX;
+            const diff = touchX - touchStartX;
+            player.x += diff * 0.5;
+            touchStartX = touchX;
+        });
+        
+        // 绘制赛车
+        function drawCar(x, y, width, height, color, isPlayer = false) {
+            // 车身
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.roundRect(x, y, width, height, 8);
+            ctx.fill();
+            
+            // 车顶
+            ctx.fillStyle = isPlayer ? '#cc0000' : '#444';
+            ctx.beginPath();
+            ctx.roundRect(x + 8, y + 15, width - 16, height - 35, 5);
+            ctx.fill();
+            
+            // 车窗
+            ctx.fillStyle = '#87CEEB';
+            ctx.beginPath();
+            ctx.roundRect(x + 12, y + 20, width - 24, height - 45, 3);
+            ctx.fill();
+            
+            // 车灯
+            ctx.fillStyle = isPlayer ? '#ffff00' : '#ff3333';
+            ctx.beginPath();
+            ctx.roundRect(x + 5, y + height - 10, 12, 8, 2);
+            ctx.roundRect(x + width - 17, y + height - 10, 12, 8, 2);
+            ctx.fill();
+            
+            // 前轮
+            ctx.fillStyle = '#222';
+            ctx.beginPath();
+            ctx.roundRect(x - 3, y + 10, 8, 18, 3);
+            ctx.roundRect(x + width - 5, y + 10, 8, 18, 3);
+            ctx.fill();
+            
+            // 后轮
+            ctx.beginPath();
+            ctx.roundRect(x - 3, y + height - 30, 8, 18, 3);
+            ctx.roundRect(x + width - 5, y + height - 30, 8, 18, 3);
+            ctx.fill();
+            
+            // 玩家特效
+            if (isPlayer) {
+                // 尾焰
+                ctx.fillStyle = `rgba(255, 150, 0, ${0.5 + Math.random() * 0.5})`;
+                ctx.beginPath();
+                ctx.moveTo(x + 10, y + height);
+                ctx.lineTo(x + width / 2, y + height + 20 + Math.random() * 10);
+                ctx.lineTo(x + width - 10, y + height);
+                ctx.fill();
+            }
+        }
+        
+        // 绘制金币
+        function drawCoin(coin) {
+            const pulse = 1 + Math.sin(Date.now() / 200) * 0.1;
+            
+            // 外圈
+            ctx.fillStyle = '#FFD700';
+            ctx.beginPath();
+            ctx.arc(coin.x, coin.y, coin.radius * pulse, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // 内圈
+            ctx.fillStyle = '#FFA500';
+            ctx.beginPath();
+            ctx.arc(coin.x, coin.y, coin.radius * 0.7 * pulse, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // 符号
+            ctx.fillStyle = '#FFD700';
+            ctx.font = 'bold 16px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('$', coin.x, coin.y);
+        }
+        
+        // 创建粒子效果
+        function createParticles(x, y, color, count = 10) {
+            for (let i = 0; i < count; i++) {
+                particles.push({
+                    x: x,
+                    y: y,
+                    vx: (Math.random() - 0.5) * 10,
+                    vy: (Math.random() - 0.5) * 10,
+                    life: 1,
+                    color: color
+                });
+            }
+        }
+        
+        // 更新游戏
+        function update() {
+            if (!gameRunning) return;
+            
+            // 玩家移动
+            if ((keys['ArrowLeft'] || keys['a'] || keys['A']) && player.x > 50) {
+                player.x -= player.speed;
+            }
+            if ((keys['ArrowRight'] || keys['d'] || keys['D']) && player.x < 300) {
+                player.x += player.speed;
+            }
+            
+            // 限制玩家位置
+            player.x = Math.max(50, Math.min(300, player.x));
+            
+            // 更新道路线
+            roadLines.forEach(line => {
+                line.y += speed;
+                if (line.y > 600) {
+                    line.y = -40;
+                }
+            });
+            
+            // 生成敌人
+            if (Math.random() < 0.02 + score / 50000) {
+                const lanes = [60, 140, 220, 300];
+                const lane = lanes[Math.floor(Math.random() * lanes.length)];
+                const colors = ['#3366ff', '#33ff66', '#ff33ff', '#ff9933', '#33ffff'];
+                enemies.push({
+                    x: lane,
+                    y: -100,
+                    width: 50,
+                    height: 80,
+                    speed: speed * (0.8 + Math.random() * 0.4),
+                    color: colors[Math.floor(Math.random() * colors.length)]
+                });
+            }
+            
+            // 生成金币
+            if (Math.random() < 0.015) {
+                coins.push({
+                    x: 60 + Math.random() * 280,
+                    y: -30,
+                    radius: 15
+                });
+            }
+            
+            // 更新敌人
+            enemies = enemies.filter(enemy => {
+                enemy.y += enemy.speed;
+                
+                // 碰撞检测
+                if (checkCollision(player, enemy)) {
+                    gameOver();
+                    return false;
+                }
+                
+                // 超车得分
+                if (enemy.y > player.y && !enemy.passed) {
+                    enemy.passed = true;
+                    score += 10;
+                }
+                
+                return enemy.y < 700;
+            });
+            
+            // 更新金币
+            coins = coins.filter(coin => {
+                coin.y += speed;
+                
+                // 收集检测
+                const dx = player.x + player.width / 2 - coin.x;
+                const dy = player.y + player.height / 2 - coin.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+                
+                if (dist < coin.radius + 30) {
+                    score += 50;
+                    createParticles(coin.x, coin.y, '#FFD700', 8);
+                    return false;
+                }
+                
+                return coin.y < 650;
+            });
+            
+            // 更新粒子
+            particles = particles.filter(p => {
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life -= 0.05;
+                p.vy += 0.3;
+                return p.life > 0;
+            });
+            
+            // 增加难度
+            distance += speed;
+            if (distance % 1000 < speed) {
+                speed += 0.1;
+            }
+            
+            // 更新UI
+            document.getElementById('score').textContent = `得分: ${score}`;
+            document.getElementById('speed').textContent = `速度: ${Math.floor(speed * 20)} km/h`;
+        }
+        
+        // 碰撞检测
+        function checkCollision(a, b) {
+            return a.x < b.x + b.width - 10 &&
+                   a.x + a.width > b.x + 10 &&
+                   a.y < b.y + b.height - 10 &&
+                   a.y + a.height > b.y + 10;
+        }
+        
+        // 绘制游戏
+        function draw() {
+            // 清空画布
+            ctx.fillStyle = '#1a1a2e';
+            ctx.fillRect(0, 0, 400, 600);
+            
+            // 绘制道路
+            ctx.fillStyle = '#2a2a3e';
+            ctx.fillRect(40, 0, 320, 600);
+            
+            // 绘制路边线
+            ctx.strokeStyle = '#444';
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(40, 0);
+            ctx.lineTo(40, 600);
+            ctx.moveTo(360, 0);
+            ctx.lineTo(360, 600);
+            ctx.stroke();
+            
+            // 绘制道路中线
+            ctx.strokeStyle = '#666';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([20, 20]);
+            for (let i = 1; i < 4; i++) {
+                ctx.beginPath();
+                ctx.moveTo(40 + i * 80, 0);
+                ctx.lineTo(40 + i * 80, 600);
+                ctx.stroke();
+            }
+            ctx.setLineDash([]);
+            
+            // 绘制道路虚线
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+            roadLines.forEach(line => {
+                ctx.fillRect(line.x, line.y, 10, 60);
+            });
+            
+            // 绘制金币
+            coins.forEach(coin => drawCoin(coin));
+            
+            // 绘制敌人
+            enemies.forEach(enemy => drawCar(enemy.x, enemy.y, enemy.width, enemy.height, enemy.color));
+            
+            // 绘制玩家
+            drawCar(player.x, player.y, player.width, player.height, player.color, true);
+            
+            // 绘制粒子
+            particles.forEach(p => {
+                ctx.globalAlpha = p.life;
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+                ctx.fill();
+            });
+            ctx.globalAlpha = 1;
+            
+            // 速度线效果
+            if (speed > 8) {
+                ctx.strokeStyle = `rgba(255, 255, 255, ${(speed - 8) * 0.05})`;
+                ctx.lineWidth = 2;
+                for (let i = 0; i < 5; i++) {
+                    const x = Math.random() * 400;
+                    const y = Math.random() * 600;
+                    ctx.beginPath();
+                    ctx.moveTo(x, y);
+                    ctx.lineTo(x, y + 50 + speed * 5);
+                    ctx.stroke();
+                }
+            }
+        }
+        
+        // 游戏循环
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // 开始游戏
+        function startGame() {
+            document.getElementById('startScreen').style.display = 'none';
+            gameRunning = true;
+            score = 0;
+            speed = 5;
+            distance = 0;
+            enemies = [];
+            coins = [];
+            particles = [];
+            player.x = 175;
+        }
+        
+        // 游戏结束
+        function gameOver() {
+            gameRunning = false;
+            createParticles(player.x + 25, player.y + 40, '#ff3333', 30);
+            
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('racingHighScore', highScore);
+            }
+            
+            document.getElementById('finalScore').textContent = `得分: ${score}`;
+            document.querySelector('.highScore').textContent = `最高分: ${highScore}`;
+            document.getElementById('gameOverScreen').style.display = 'flex';
+        }
+        
+        // 重新开始
+        function restartGame() {
+            document.getElementById('gameOverScreen').style.display = 'none';
+            startGame();
+        }
+        
+        // 启动游戏循环
+        gameLoop();
+    </script>
+</body>
+</html>
